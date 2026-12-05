@@ -1,4 +1,5 @@
 using System.IO;
+using KulVeKum.Core;
 using KulVeKum.Player;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -41,37 +42,36 @@ namespace KulVeKum.EditorTools
             }
             var scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
 
-            // --- Kamera ---
-            Camera cam = Camera.main;
-            if (cam != null)
-            {
-                cam.orthographic = true;
-                cam.orthographicSize = 7f;
-                cam.transform.position = new Vector3(0f, 0f, -10f);
-                cam.clearFlags = CameraClearFlags.SolidColor;
-                cam.backgroundColor = new Color(0.12f, 0.12f, 0.16f);
-            }
-
             // --- Seviye ---
+            // Bölüm A (x -14..12): hareket/zıplama. Bölüm B (x 14..24): köşe düzeltmesi testi.
+            // Bölüm C (x 26..46): kukla arenası (kılıç / kombo / platformda vuruş testi).
             var level = new GameObject("Seviye").transform;
             Color groundColor = new Color(0.35f, 0.3f, 0.26f);
             Color platformColor = new Color(0.5f, 0.42f, 0.32f);
 
-            MakeBlock(level, "Zemin", new Vector2(0f, -6f), new Vector2(26f, 2f), square, groundColor);
-            MakeBlock(level, "Sol Duvar", new Vector2(-12.5f, 0f), new Vector2(1f, 14f), square, groundColor);
-            MakeBlock(level, "Sağ Duvar", new Vector2(12.5f, 0f), new Vector2(1f, 14f), square, groundColor);
+            MakeBlock(level, "Zemin", new Vector2(16f, -6f), new Vector2(62f, 2f), square, groundColor);
+            MakeBlock(level, "Sol Duvar", new Vector2(-14.5f, 1f), new Vector2(1f, 18f), square, groundColor);
+            MakeBlock(level, "Sağ Duvar", new Vector2(46.5f, 1f), new Vector2(1f, 18f), square, groundColor);
 
             MakeBlock(level, "Platform 1", new Vector2(-6f, -3f), new Vector2(4f, 0.5f), square, platformColor);
             MakeBlock(level, "Platform 2", new Vector2(0f, -0.75f), new Vector2(4f, 0.5f), square, platformColor);
             MakeBlock(level, "Platform 3", new Vector2(6f, 1.5f), new Vector2(4f, 0.5f), square, platformColor);
             MakeBlock(level, "Basamak", new Vector2(10f, -4f), new Vector2(2f, 2f), square, groundColor);
 
-            // --- Oyuncu ---
+            // Kenarının hemen altından zıplayınca kafa köşeye takılır → köşe düzeltmesi yana kaydırır.
+            MakeBlock(level, "Köşe Testi", new Vector2(18f, -1.6f), new Vector2(3f, 0.5f), square, platformColor);
+
+            MakeBlock(level, "Arena Platform 1", new Vector2(30f, -2.5f), new Vector2(4f, 0.5f), square, platformColor);
+            MakeBlock(level, "Arena Platform 2", new Vector2(38f, -1f), new Vector2(4f, 0.5f), square, platformColor);
+
+            // --- Oyuncu: kök = fizik, çocuk "Görsel" = sprite (esnetme fiziği bozmasın) ---
             var player = new GameObject("Oyuncu");
             player.transform.position = new Vector3(-9f, -4f, 0f);
-            player.transform.localScale = new Vector3(0.8f, 1.4f, 1f);
 
-            var sr = player.AddComponent<SpriteRenderer>();
+            var visual = new GameObject("Görsel");
+            visual.transform.SetParent(player.transform, false);
+            visual.transform.localScale = new Vector3(0.8f, 1.4f, 1f);
+            var sr = visual.AddComponent<SpriteRenderer>();
             sr.sprite = square;
             sr.color = new Color(0.9f, 0.75f, 0.35f);
             sr.sortingOrder = 10;
@@ -84,17 +84,83 @@ namespace KulVeKum.EditorTools
 
             var capsule = player.AddComponent<CapsuleCollider2D>();
             capsule.direction = CapsuleDirection2D.Vertical;
-            capsule.size = Vector2.one;
+            capsule.size = new Vector2(0.8f, 1.4f);
+
+            // Kılıç izi: vuruş anında açılan yarı saydam kutu (vuruş alanını gösterir).
+            var slash = new GameObject("Kılıç İzi");
+            slash.transform.SetParent(player.transform, false);
+            var slashSr = slash.AddComponent<SpriteRenderer>();
+            slashSr.sprite = square;
+            slashSr.color = new Color(1f, 1f, 0.9f, 0.55f);
+            slashSr.sortingOrder = 12;
+            slash.SetActive(false);
 
             var controller = player.AddComponent<PlayerController2D>();
-            var so = new SerializedObject(controller);
-            so.FindProperty("spriteRenderer").objectReferenceValue = sr;
-            so.ApplyModifiedPropertiesWithoutUndo();
+            var health = player.AddComponent<PlayerHealth>();
+            var attack = player.AddComponent<PlayerAttack>();
+            var attackSo = new SerializedObject(attack);
+            attackSo.FindProperty("slashVisual").objectReferenceValue = slash.transform;
+            attackSo.ApplyModifiedPropertiesWithoutUndo();
+
+            var feel = player.AddComponent<PlayerFeel>();
+            var feelSo = new SerializedObject(feel);
+            feelSo.FindProperty("controller").objectReferenceValue = controller;
+            feelSo.FindProperty("health").objectReferenceValue = health;
+            feelSo.FindProperty("attack").objectReferenceValue = attack;
+            feelSo.FindProperty("visual").objectReferenceValue = visual.transform;
+            feelSo.FindProperty("spriteRenderer").objectReferenceValue = sr;
+            feelSo.FindProperty("dustSprite").objectReferenceValue = square;
+            feelSo.ApplyModifiedPropertiesWithoutUndo();
+
+            // --- Kamera ---
+            Camera cam = Camera.main;
+            if (cam != null)
+            {
+                cam.orthographic = true;
+                cam.orthographicSize = 6f;
+                cam.transform.position = new Vector3(-9f, -3f, -10f);
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = new Color(0.12f, 0.12f, 0.16f);
+                var follow = cam.gameObject.AddComponent<CameraFollow2D>();
+                var followSo = new SerializedObject(follow);
+                followSo.FindProperty("target").objectReferenceValue = player.transform;
+                followSo.FindProperty("targetBody").objectReferenceValue = rb;
+                followSo.FindProperty("boundsMin").vector2Value = new Vector2(-15f, -7f);
+                followSo.FindProperty("boundsMax").vector2Value = new Vector2(47f, 10f);
+                followSo.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            // --- Kuklalar (vurma testi; ölünce 2 sn sonra yeniden doğar) ---
+            MakeDummy("Kukla 1", new Vector2(-2f, -4.25f), square);
+            MakeDummy("Kukla 2", new Vector2(3.5f, -4.25f), square);
+            MakeDummy("Kukla Havada", new Vector2(23f, -3.3f), square); // pogo testi: üstüne zıpla, S + saldırı
+            MakeDummy("Kukla Arena 1", new Vector2(34f, -4.25f), square);
+            MakeDummy("Kukla Arena 2", new Vector2(38f, 0f), square); // Arena Platform 2'nin üstünde
+            MakeDummy("Kukla Arena 3", new Vector2(42f, -4.25f), square);
 
             Selection.activeGameObject = player;
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene);
             Debug.Log("Platformer test sahnesi kuruldu: " + ScenePath);
+        }
+
+        private static void MakeDummy(string name, Vector2 pos, Sprite sprite)
+        {
+            var d = new GameObject(name);
+            d.transform.position = pos;
+            d.transform.localScale = new Vector3(0.9f, 1.5f, 1f);
+            var sr = d.AddComponent<SpriteRenderer>();
+            sr.sprite = sprite;
+            sr.color = new Color(0.75f, 0.6f, 0.45f);
+            sr.sortingOrder = 5;
+            var col = d.AddComponent<BoxCollider2D>();
+            col.isTrigger = true; // oyuncuyu engellemesin, sadece vurulsun
+            var h = d.AddComponent<Health>();
+            var so = new SerializedObject(h);
+            so.FindProperty("maxHealth").floatValue = 6f;
+            so.FindProperty("respawnDelay").floatValue = 2f;
+            so.FindProperty("punchTarget").objectReferenceValue = d.transform;
+            so.ApplyModifiedPropertiesWithoutUndo();
         }
 
         private static void MakeBlock(Transform parent, string name, Vector2 pos, Vector2 size, Sprite sprite, Color color)
